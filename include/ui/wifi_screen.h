@@ -21,4 +21,7 @@ bool isOpen();
 /** Poll Wi-Fi state and refresh the screen. Call every loop while open. */
 void update();
 
+/** Esc key: what the header's back button does in the current view. */
+void back();
+
 }  // namespace ui::wifi_screen

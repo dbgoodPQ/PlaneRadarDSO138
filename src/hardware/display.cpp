@@ -33,3 +33,5 @@ void displayInit() {
 int displayRotation() { return s_rotation; }
 
 bool displayFlipped() { return s_rotation == config::kDisplayRotationFlipped; }
+
+void displaySetBrightness(uint8_t level) { tft.setBrightness(level); }

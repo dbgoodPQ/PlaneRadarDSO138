@@ -24,4 +24,7 @@ void update();
 /** Where to go next (once); the screen is closed when this is not None. */
 Exit takeExit();
 
+/** Esc key: what the header's back button does in the current view. */
+void back();
+
 }  // namespace ui::settings_screen

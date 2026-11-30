@@ -54,6 +54,18 @@ size_t s_result_count = 0;
 
 // Menu
 lv_obj_t* s_sd_label = nullptr;
+lv_obj_t* s_first_row = nullptr;  // keyboard focus starts here
+
+#ifdef PLANE_RADAR_CARDPUTER
+// Keys move the slider one value at a time: 5 % steps. Saved once the keys
+// stop (there is no "release" with keys).
+constexpr int32_t kBrightnessStep = 5;
+constexpr unsigned long kBrightnessSaveDelayMs = 800;
+int32_t s_brightness_unsaved = -1;  // pct, -1 = nothing to save
+unsigned long s_brightness_changed_ms = 0;
+#else
+constexpr int32_t kBrightnessStep = 1;
+#endif
 services::config_store::SdState s_shown_sd = services::config_store::SdState::NoCard;
 
 void requestView(View v) { s_pending_view = v; }
@@ -128,8 +140,8 @@ lv_obj_t* makeRow(lv_obj_t* parent, const char* title) {
 }
 
 /** Tappable row: title, a dim value line under it, and a ">" on the right. */
-void makeNavRow(lv_obj_t* parent, const char* title, const char* value,
-                lv_event_cb_t cb) {
+lv_obj_t* makeNavRow(lv_obj_t* parent, const char* title, const char* value,
+                     lv_event_cb_t cb) {
   lv_obj_t* row = lv_button_create(parent);
   lv_obj_set_size(row, lv_pct(100), kRowH);
   lv_obj_set_style_bg_color(row, lv_color_hex(kRowColor), 0);
@@ -153,6 +165,14 @@ void makeNavRow(lv_obj_t* parent, const char* title, const char* value,
   lv_obj_t* arrow = lv_label_create(row);
   lv_label_set_text(arrow, LV_SYMBOL_RIGHT);
   lv_obj_align(arrow, LV_ALIGN_RIGHT_MID, 0, 0);
+  return row;
+}
+
+/** Keyboard (Cardputer): put the focus on `obj` (no-op without a group). */
+void focus(lv_obj_t* obj) {
+  if (obj != nullptr && lv_obj_get_group(obj) != nullptr) {
+    lv_group_focus_obj(obj);
+  }
 }
 
 const char* sdText(services::config_store::SdState s) {
@@ -226,7 +246,11 @@ void onFlip(lv_event_t* e) {
   lv_obj_set_style_bg_opa(cover, LV_OPA_COVER, 0);
   lv_obj_add_flag(cover, LV_OBJ_FLAG_CLICKABLE);
   lv_obj_t* text = lv_label_create(cover);
+#ifdef PLANE_RADAR_CARDPUTER
+  lv_label_set_text(text, "Restarting...");
+#else
   lv_label_set_text(text, "Restarting...\nThen tap each arrow tip\nto calibrate touch.");
+#endif
   lv_obj_set_style_text_align(text, LV_TEXT_ALIGN_CENTER, 0);
   lv_obj_set_style_text_color(text, lv_color_white(), 0);
   lv_obj_center(text);
@@ -235,11 +259,28 @@ void onFlip(lv_event_t* e) {
   lv_timer_set_repeat_count(t, 1);
 }
 
+void saveBrightnessIfDue(bool now) {
+#ifdef PLANE_RADAR_CARDPUTER
+  if (s_brightness_unsaved >= 0 &&
+      (now || millis() - s_brightness_changed_ms >= kBrightnessSaveDelayMs)) {
+    st::setBrightnessPct(static_cast<uint8_t>(s_brightness_unsaved));
+    s_brightness_unsaved = -1;
+    refreshSdLabel();
+  }
+#else
+  (void)now;
+#endif
+}
+
 void onBrightness(lv_event_t* e) {
   lv_obj_t* slider = static_cast<lv_obj_t*>(lv_event_get_target(e));
-  const int32_t pct = lv_slider_get_value(slider);
+  const int32_t pct = lv_slider_get_value(slider) * kBrightnessStep;
   if (lv_event_get_code(e) == LV_EVENT_VALUE_CHANGED) {
-    tft.setBrightness(static_cast<uint8_t>(pct * 255 / 100));  // live preview
+    displaySetBrightness(static_cast<uint8_t>(pct * 255 / 100));  // live preview
+#ifdef PLANE_RADAR_CARDPUTER
+    s_brightness_unsaved = pct;
+    s_brightness_changed_ms = millis();
+#endif
   } else {
     st::setBrightnessPct(static_cast<uint8_t>(pct));  // save once, on release
     refreshSdLabel();
@@ -307,7 +348,7 @@ void buildMenu() {
   } else {
     snprintf(name, sizeof(name), "Not set - tap to search an address");
   }
-  makeNavRow(body, "Location", name, onToAddress);
+  s_first_row = makeNavRow(body, "Location", name, onToAddress);
 
   char wifi[48];
   if (services::wifi::connected()) {
@@ -355,8 +396,9 @@ void buildMenu() {
   {
     lv_obj_t* row = makeRow(body, "Brightness");
     lv_obj_t* slider = lv_slider_create(row);
-    lv_slider_set_range(slider, st::kBrightnessMinPct, st::kBrightnessMaxPct);
-    lv_slider_set_value(slider, st::brightnessPct(), LV_ANIM_OFF);
+    lv_slider_set_range(slider, st::kBrightnessMinPct / kBrightnessStep,
+                        st::kBrightnessMaxPct / kBrightnessStep);
+    lv_slider_set_value(slider, st::brightnessPct() / kBrightnessStep, LV_ANIM_OFF);
     lv_obj_set_width(slider, 150);
     lv_obj_align(slider, LV_ALIGN_RIGHT_MID, -8, 0);
     // A bigger knob hit area: the resistive panel is imprecise.
@@ -373,6 +415,13 @@ void buildMenu() {
   lv_obj_set_style_text_color(s_sd_label, lv_color_hex(kDimColor), 0);
   lv_obj_set_style_pad_ver(s_sd_label, 4, 0);
   refreshSdLabel();
+#ifdef PLANE_RADAR_CARDPUTER
+  lv_obj_t* hint = lv_label_create(body);
+  lv_label_set_text(hint, "; .  move    , /  change    Enter  select    `  back");
+  lv_obj_set_style_text_font(hint, &lv_font_montserrat_12, 0);
+  lv_obj_set_style_text_color(hint, lv_color_hex(kDimColor), 0);
+#endif
+  focus(s_first_row);
 }
 
 void buildAddress() {
@@ -390,6 +439,15 @@ void buildAddress() {
   lv_obj_add_event_cb(s_field, onFieldChanged, LV_EVENT_VALUE_CHANGED, nullptr);
   lv_obj_add_state(s_field, LV_STATE_FOCUSED);  // show the cursor
 
+#ifdef PLANE_RADAR_CARDPUTER
+  // Typed on the Cardputer keyboard; Enter searches.
+  lv_obj_add_event_cb(s_field, onSearch, LV_EVENT_READY, nullptr);
+  lv_obj_t* hint = lv_label_create(s_screen);
+  lv_label_set_text(hint, "Type the address, then Enter to search.\n` (Esc) goes back.");
+  lv_obj_set_style_text_color(hint, lv_color_hex(kDimColor), 0);
+  lv_obj_set_pos(hint, kPad + 4, field_y + kFieldH + 3 * kPad);
+  focus(s_field);
+#else
   const int32_t kb_y = field_y + kFieldH + kPad;
   lv_obj_t* kb = lv_keyboard_create(s_screen);
   lv_obj_set_size(kb, kScreenW, kScreenH - kb_y);
@@ -398,6 +456,7 @@ void buildAddress() {
   lv_keyboard_set_textarea(kb, s_field);
   lv_keyboard_set_popovers(kb, true);
   lv_obj_add_event_cb(kb, onSearch, LV_EVENT_READY, nullptr);  // check key
+#endif
 
   onFieldChanged(nullptr);
 }
@@ -433,6 +492,9 @@ void fillResults() {
 
   for (size_t i = 0; i < s_result_count; ++i) {
     lv_obj_t* row = lv_button_create(s_list);
+    if (i == 0) {
+      focus(row);
+    }
     lv_obj_set_width(row, lv_pct(100));
     lv_obj_set_height(row, LV_SIZE_CONTENT);
     lv_obj_set_style_bg_color(row, lv_color_hex(kRowColor), 0);
@@ -465,10 +527,12 @@ void buildResults() {
 }
 
 void buildView(View v) {
+  saveBrightnessIfDue(/*now=*/true);
   s_field = nullptr;
   s_search_btn = nullptr;
   s_list = nullptr;
   s_sd_label = nullptr;
+  s_first_row = nullptr;
   lv_obj_clean(s_screen);
 
   s_view = v;
@@ -488,7 +552,9 @@ void buildView(View v) {
 }
 
 void onScreenDeleted(lv_event_t*) {
+  saveBrightnessIfDue(/*now=*/true);
   s_screen = nullptr;
+  s_first_row = nullptr;
   s_field = nullptr;
   s_search_btn = nullptr;
   s_list = nullptr;
@@ -533,6 +599,7 @@ void update() {
     fillResults();
   }
   if (s_view == View::Menu) {
+    saveBrightnessIfDue(/*now=*/false);
     refreshSdLabel();
   }
 }
@@ -541,6 +608,26 @@ Exit takeExit() {
   const Exit e = s_exit;
   s_exit = Exit::None;
   return e;
+}
+
+void back() {
+  if (!s_open) {
+    return;
+  }
+  switch (s_view) {
+    case View::Menu:
+      onBackToRadar(nullptr);
+      break;
+    case View::Address:
+      onToMenu(nullptr);
+      break;
+    case View::Results:
+      onToAddress(nullptr);
+      break;
+    case View::None:
+    default:
+      break;
+  }
 }
 
 }  // namespace ui::settings_screen

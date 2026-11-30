@@ -19,6 +19,24 @@ void rangeNext() {
       (services::settings::rangeIndex() + 1) % kRangePresetCount));
 }
 
+bool rangeZoomIn() {
+  const uint8_t i = services::settings::rangeIndex();
+  if (i == 0) {
+    return false;
+  }
+  services::settings::setRangeIndex(static_cast<uint8_t>(i - 1));
+  return true;
+}
+
+bool rangeZoomOut() {
+  const uint8_t i = services::settings::rangeIndex();
+  if (i + 1 >= kRangePresetCount) {
+    return false;
+  }
+  services::settings::setRangeIndex(static_cast<uint8_t>(i + 1));
+  return true;
+}
+
 const RangePreset& rangeCurrent() {
   return kRangePresets[services::settings::rangeIndex()];
 }
