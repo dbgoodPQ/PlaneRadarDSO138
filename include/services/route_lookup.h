@@ -16,6 +16,10 @@ struct Info {
   char destination[5];    // IATA "AMS"
   char origin_place[40];  // "Narita, Japan" (see placeName in the .cpp)
   char dest_place[40];    // "Amsterdam, Netherlands"
+  /** Airport positions, when has_coords (for the plausibility check). */
+  float origin_lat, origin_lon;
+  float dest_lat, dest_lon;
+  bool has_coords;
 };
 
 enum class Status { None, Pending, Found, NotFound, Failed };

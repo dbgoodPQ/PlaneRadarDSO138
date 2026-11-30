@@ -6,6 +6,7 @@
 #include <cstring>
 #include <initializer_list>
 
+#include "services/route_check.h"
 #include "services/route_lookup.h"
 #include "ui/radar_draw.h"
 #include "ui/radar_fonts.h"
@@ -239,12 +240,25 @@ void showRoute(const services::adsb::Aircraft& plane) {
   char from[48] = "";
   char to[48] = "";
   const char* airline = "";
+  bool unverified = false;
   switch (status) {
     case services::route::Status::Pending:
       airline = "Looking up route...";
       break;
     case services::route::Status::Found:
       airline = info.airline;
+      // The database has the route this flight number usually flies; hide it
+      // when it does not fit where the plane is and where it is going.
+      unverified =
+          info.has_coords &&
+          !services::route_check::plausible(
+              {info.origin_lat, info.origin_lon}, {info.dest_lat, info.dest_lon},
+              {{plane.lat, plane.lon}, plane.track_deg, plane.gs_knots,
+               plane.on_ground});
+      if (unverified) {
+        snprintf(from, sizeof(from), "Route unverified");
+        break;
+      }
       if (info.origin_place[0] != '\0') {
         snprintf(from, sizeof(from), "From %s", info.origin_place);
       }
@@ -270,6 +284,10 @@ void showRoute(const services::adsb::Aircraft& plane) {
                        : radar::kColorPanelDim),
       0);
   setOptional(s_from, from);
+  lv_obj_set_style_text_color(
+      s_from,
+      lv_color_hex(unverified ? radar::kColorPanelDim : radar::kColorRunwayLabel),
+      0);
   setOptional(s_to, to);
 }
 

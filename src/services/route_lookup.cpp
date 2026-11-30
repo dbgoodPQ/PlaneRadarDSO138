@@ -159,6 +159,8 @@ Status fetch(const char* callsign, Info* info) {
     fr[end]["icao_code"] = true;
     fr[end]["municipality"] = true;
     fr[end]["country_name"] = true;
+    fr[end]["latitude"] = true;
+    fr[end]["longitude"] = true;
   }
 
   JsonDocument doc;
@@ -181,6 +183,17 @@ Status fetch(const char* callsign, Info* info) {
   copyAirport(route["destination"].as<JsonObject>(), info->destination,
               sizeof(info->destination), info->dest_place,
               sizeof(info->dest_place));
+  JsonObject origin = route["origin"];
+  JsonObject dest = route["destination"];
+  info->has_coords = origin["latitude"].is<float>() &&
+                     origin["longitude"].is<float>() &&
+                     dest["latitude"].is<float>() && dest["longitude"].is<float>();
+  if (info->has_coords) {
+    info->origin_lat = origin["latitude"].as<float>();
+    info->origin_lon = origin["longitude"].as<float>();
+    info->dest_lat = dest["latitude"].as<float>();
+    info->dest_lon = dest["longitude"].as<float>();
+  }
   Serial.printf("route %s: %s %s-%s (%s - %s)\n", callsign, info->airline,
                 info->origin, info->destination, info->origin_place,
                 info->dest_place);
