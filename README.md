@@ -99,6 +99,47 @@ Settings are saved in the ESP32's flash (NVS). With a microSD card they are also
 - `flip_screen`: `true` turns the screen 180°. It applies at power-up; touch is recalibrated after a change.
 - Missing or invalid fields keep the stored value. Wi-Fi credentials are never written to the card.
 
+## Cardputer-ADV version (external screen)
+
+A second firmware, environment **`cardputer`**, runs the same radar on an **M5Stack Cardputer-ADV** with the [ScreenDriver](https://github.com/dbgoodPQ/ScreenDriver) external screen: an ILI9341 320×240 driven by a XIAO ESP32-C6 coprocessor over a UART link.
+
+| Screen | Shows |
+|--------|-------|
+| External ILI9341 (320×240) | The radar, using the full width; Settings and Wi-Fi setup |
+| Cardputer screen (240×135) | The selected plane's details, or the traffic summary, altitude legend and key hints |
+
+- **Link wiring**: Cardputer G13 → C6 D7, G15 ← D6, G4 → D5, G6 ← D9, GND (see the ScreenDriver README). Nothing else may use those pins or UART1.
+- **microSD**: the Cardputer's slot (SCK 40, MISO 39, MOSI 14, CS 12), same `/planeradar.json` as the CYD.
+- **Without the external screen** the app keeps running; the Cardputer shows a red "External screen not connected" bar, and the screen is picked up and redrawn within a second or two when it is plugged in or the C6 restarts.
+- **No touch** on this version: everything is on the keyboard.
+- **C6 firmware: use `xiao_c6_40mhz`** (ScreenDriver `coproc-c6`, panel SPI at 40 MHz). The default `xiao_c6` drives the panel at 80 MHz; with this app's many small updates that corrupted the panel over time (shifted stripes that only a C6 restart cleared). 40 MHz fixed it on the test wiring.
+
+### Keys
+
+On the radar:
+
+| Key | Action |
+|-----|--------|
+| `;` `.` `,` `/` (arrows) | Move the selection to the closest plane in that direction (from the radar centre when nothing is selected) |
+| `Tab` | Next plane by distance, nearest first |
+| `N` | Nearest plane |
+| `E` | Next plane squawking an emergency |
+| `` ` `` (Esc) or `Del` | Clear the selection |
+| `=` / `-` | Zoom in / out |
+| `S` | Settings |
+| G0 button | Next range (as BOOT on the CYD) |
+
+In Settings and Wi-Fi: `;` `.` move between items, `,` `/` change the focused control (units, brightness), `Enter` selects or toggles, `` ` `` or `Del` goes back. In a text field (address, network name, password) every key types; `Fn` + `;` `.` `,` `/` are the arrows there, and `Fn` + `` ` `` types a backtick.
+
+### Build and install
+
+```powershell
+pio run -e cardputer     # from PowerShell
+copy .pio\build\cardputer\firmware.bin E:\firmwares\planeradar-extscreen.bin
+```
+
+Start it from the launcher on the SD card: don't flash the Cardputer over USB (that replaces the launcher). The build needs the ScreenDriver repo at `C:/workspaces/ScreenDriver` (RemoteDisplay library and protocol headers), so CI builds only `cyd`.
+
 ## Build and flash
 
 [PlatformIO](https://platformio.org/), environment **`cyd`** (the default):
@@ -128,7 +169,7 @@ The serial log also prints `perf` (render and flush times) and `heap[...]` (free
 
 ### Unit tests
 
-Pure logic is tested on the PC: HTTP chunked decoding, ADS-B parsing, the trail store, altitude bands, range presets and labels. The tests need a host C++ compiler (`gcc`/`g++`):
+Pure logic is tested on the PC: HTTP chunked decoding, ADS-B parsing, the trail store, altitude bands, range presets and labels, zoom limits, and picking a plane with the keys. The tests need a host C++ compiler (`gcc`/`g++`):
 
 ```bash
 pio test -e native

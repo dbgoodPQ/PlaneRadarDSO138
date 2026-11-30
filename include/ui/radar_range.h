@@ -40,6 +40,9 @@ constexpr size_t kRangePresetCount =
 
 /** Cycle to the next preset (saved via services::settings). */
 void rangeNext();
+/** One preset smaller / larger; false (no change) at the end of the list. */
+bool rangeZoomIn();
+bool rangeZoomOut();
 const RangePreset& rangeCurrent();
 /** ADSB fetch radius (km): scaled to screen edge so beyond-ring dots have data. */
 float fetchRadiusKm();

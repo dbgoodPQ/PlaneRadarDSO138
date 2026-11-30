@@ -6,14 +6,24 @@
 
 namespace ui::radar {
 
+#ifdef PLANE_RADAR_CARDPUTER
+/** Radar area: the whole external 320x240 screen (details are on the
+ *  Cardputer's own screen). */
+constexpr int kAreaWidth = config::kDisplayWidth;  // 320
+#else
 /** Radar area: the left 2/3 of the 320x240 panel (the right 1/3 is free). */
 constexpr int kAreaWidth = (config::kDisplayWidth * 2 + 2) / 3;  // 214
+#endif
 constexpr int kAreaHeight = config::kDisplayHeight;              // 240
 constexpr int kCenterX = kAreaWidth / 2;
 constexpr int kCenterY = kAreaHeight / 2;
 
 /** Outermost grid ring (inside the E/W labels). */
 constexpr int kGridOuterRadius = 94;
+
+/** W/E labels: outer edge this far from the centre (the CYD's half width, so
+ *  they stay next to the rings when the area is wider). */
+constexpr int kCardinalHalfSpan = 107;
 
 /** N: offset from top edge (top_center, negative = up). */
 constexpr int kCardinalNorthOffsetY = -1;
@@ -56,9 +66,11 @@ constexpr int kAircraftInsideRingInsetPx =
 /** Beyond-ring traffic: bearing cues on a circle near the area edge. */
 constexpr int kBeyondRingDotRadiusPx = 4;
 constexpr int kBeyondRingScreenMarginPx = 2;
-/** Radius of the circle the beyond-ring dots sit on. */
+/** Radius of the circle the beyond-ring dots sit on (inside the N/S and W/E
+ *  labels' span, also when the area is wider than the CYD's). */
 constexpr int kBeyondRingRimRadiusPx =
-    (kCenterX < kCenterY ? kCenterX : kCenterY) - kBeyondRingScreenMarginPx;
+    (kCardinalHalfSpan < kCenterY ? kCardinalHalfSpan : kCenterY) -
+    kBeyondRingScreenMarginPx;
 
 /** Range indicator (top right of the radar area) doubles as the range button:
  *  touch area size, larger than the text for the resistive panel. */
@@ -73,12 +85,15 @@ constexpr int kSelectRingWidthPx = 2;
 /** Once the selected plane is gone from the feed, clear it after this long. */
 constexpr unsigned long kSelectLostClearMs = 10000;
 
+#ifndef PLANE_RADAR_CARDPUTER
 /** Detail panel: the right 1/3 of the panel. */
 constexpr int kPanelX = kAreaWidth;
 constexpr int kPanelWidth = config::kDisplayWidth - kAreaWidth;  // 106
-/** Settings (gear) button, top-left corner of the radar area. */
+/** Settings (gear) button, top-left corner of the radar area (CYD only: the
+ *  Cardputer opens Settings with the S key). */
 constexpr int kGearButtonSize = 40;
 constexpr int kGearMarginPx = 4;
+#endif
 
 /** Palette (24-bit RGB; LVGL converts to RGB565). */
 constexpr uint32_t kColorBackground = 0x040A1C;

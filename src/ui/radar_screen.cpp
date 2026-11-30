@@ -13,11 +13,13 @@
 #include "services/radar_location.h"
 #include "services/wifi_conn.h"
 #include "ui/detail_panel.h"
+#include "ui/lvgl_port.h"
 #include "ui/perf.h"
 #include "ui/radar_draw.h"
 #include "ui/radar_fonts.h"
 #include "ui/radar_geometry.h"
 #include "ui/radar_range.h"
+#include "ui/radar_select.h"
 #include "ui/radar_theme.h"
 #include "ui/runway_overlay.h"
 #include "ui/trails.h"
@@ -82,6 +84,8 @@ struct DotItem {
 
 // The UI's half of the adsb double buffer (unchanged until the next take).
 const services::adsb::Aircraft* s_planes = nullptr;
+size_t s_plane_count = 0;
+float s_plane_dist_km[services::adsb::kMaxAircraft];  // from the radar centre
 PlaneItem s_items[services::adsb::kMaxAircraft];
 size_t s_item_count = 0;
 DotItem s_dots[services::adsb::kMaxAircraft];
@@ -130,6 +134,9 @@ int s_selected_item = -1;              // into s_items, -1 if not drawn
 
 lv_obj_t* s_screen = nullptr;
 lv_obj_t* s_radar = nullptr;
+#ifdef PLANE_RADAR_CARDPUTER
+lv_obj_t* s_panel_root = nullptr;  // on the Cardputer's own screen
+#endif
 lv_timer_t* s_timer = nullptr;
 
 bool s_settings_requested = false;
@@ -324,9 +331,11 @@ void placeTags() {
   const int line_h = lv_font_get_line_height(font);
 
   static const lv_area_t kObstacles[] = {
+#ifndef PLANE_RADAR_CARDPUTER
       {radar::kGearMarginPx, radar::kGearMarginPx,
        radar::kGearMarginPx + radar::kGearButtonSize - 1,
        radar::kGearMarginPx + radar::kGearButtonSize - 1},
+#endif
       {radar::kAreaWidth - radar::kRangeButtonWidth, 0, radar::kAreaWidth - 1,
        radar::kRangeButtonHeight - 1},
       kStatusRect,
@@ -554,6 +563,7 @@ void computeAircraft() {
   unsigned long base_ms = 0;
   size_t n = 0;
   s_planes = services::adsb::takeLatest(&n, &base_ms);
+  s_plane_count = n;
   const bool record_trails = trails::beginRecord(base_ms, millis());
   const float inner_max_km = innerRingMaxKm();
   s_px_per_trail_unit = static_cast<float>(radar::kGridOuterRadius) /
@@ -576,6 +586,7 @@ void computeAircraft() {
     float dy_km = 0.0f;
     float dist_km = 0.0f;
     radar::offsetKmFromCenter(lat, lon, &dx_km, &dy_km, &dist_km);
+    s_plane_dist_km[i] = dist_km;
 
     if (isEmergency(s_planes[i])) {
       ++s_summary.emergencies;
@@ -847,10 +858,10 @@ void drawLabels(lv_layer_t* layer, int ox, int oy) {
   radar::draw::text(layer, "S", cardinal, radar::kColorLabel, cx,
                     oy + radar::kAreaHeight + radar::kCardinalSouthOffsetY,
                     HAlign::Center, VAlign::Bottom);
-  radar::draw::text(layer, "W", cardinal, radar::kColorLabel, ox, cy,
-                    HAlign::Left, VAlign::Middle);
+  radar::draw::text(layer, "W", cardinal, radar::kColorLabel,
+                    cx - radar::kCardinalHalfSpan, cy, HAlign::Left, VAlign::Middle);
   radar::draw::text(layer, "E", cardinal, radar::kColorLabel,
-                    ox + radar::kAreaWidth, cy, HAlign::Right, VAlign::Middle);
+                    cx + radar::kCardinalHalfSpan, cy, HAlign::Right, VAlign::Middle);
 
   // Ring-3 distance on the east spoke, just inside the outer ring.
   char scale[12];
@@ -1065,6 +1076,16 @@ void onDraw(lv_event_t* e) {
 // Input and lifecycle
 // ---------------------------------------------------------------------------
 
+/** Select s_planes[index] (tracked by hex from now on) and redraw. */
+void selectPlane(int index) {
+  const services::adsb::Aircraft& plane = s_planes[index];
+  strncpy(s_selected_hex, plane.hex, sizeof(s_selected_hex) - 1);
+  s_selected_hex[sizeof(s_selected_hex) - 1] = '\0';
+  s_selected_lost_ms = 0;
+  Serial.printf("Selected %s (%s)\n", plane.callsign, plane.hex);
+  refresh();
+}
+
 /** Select the plane symbol nearest to the tap, or clear the selection. */
 void selectAt(int x, int y) {
   int best = -1;
@@ -1091,14 +1112,63 @@ void selectAt(int x, int y) {
   }
   if (best_plane < 0) {
     clearSelection();
+    refresh();
   } else {
-    const services::adsb::Aircraft& plane = s_planes[best_plane];
-    strncpy(s_selected_hex, plane.hex, sizeof(s_selected_hex) - 1);
-    s_selected_hex[sizeof(s_selected_hex) - 1] = '\0';
-    s_selected_lost_ms = 0;
-    Serial.printf("Selected %s (%s)\n", plane.callsign, plane.hex);
+    selectPlane(best_plane);
   }
-  refresh();
+}
+
+// --- Keyboard selection: everything drawn (symbols and rim dots) ---
+struct Candidates {
+  radar::select::Point pts[services::adsb::kMaxAircraft];
+  uint8_t plane[services::adsb::kMaxAircraft];  // into s_planes
+  float dist[services::adsb::kMaxAircraft];
+  size_t n = 0;
+  int selected = -1;  // the selected plane's entry, -1 if not drawn
+
+  void add(uint8_t index, int16_t x, int16_t y) {
+    pts[n] = {x, y};
+    plane[n] = index;
+    dist[n] = s_plane_dist_km[index];
+    if (s_selected_hex[0] != '\0' && strcmp(s_planes[index].hex, s_selected_hex) == 0) {
+      selected = static_cast<int>(n);
+    }
+    ++n;
+  }
+};
+
+void collect(Candidates* c) {
+  for (size_t d = 0; d < s_item_count; ++d) {
+    c->add(s_items[d].index, s_items[d].x, s_items[d].y);
+  }
+  for (size_t d = 0; d < s_dot_count; ++d) {
+    c->add(s_dots[d].index, s_dots[d].x, s_dots[d].y);
+  }
+}
+
+void navigateTo(int candidate, const Candidates& c) {
+  if (candidate >= 0) {
+    selectPlane(c.plane[candidate]);
+  }
+}
+
+/** Next emergency in distance order after the selected one (if it is one). */
+int nextEmergency(const Candidates& c) {
+  static float dist[services::adsb::kMaxAircraft];
+  static int entry[services::adsb::kMaxAircraft];
+  size_t n = 0;
+  int current = -1;
+  for (size_t i = 0; i < c.n; ++i) {
+    if (isEmergency(s_planes[c.plane[i]])) {
+      if (static_cast<int>(i) == c.selected) {
+        current = static_cast<int>(n);
+      }
+      dist[n] = c.dist[i];
+      entry[n++] = static_cast<int>(i);
+    }
+  }
+  const int k = radar::select::nextByDistance(dist, n, current);
+  return k >= 0 ? entry[k] : -1;
 }
 
 void onRadarClicked(lv_event_t*) {
@@ -1132,6 +1202,13 @@ void onScreenDeleted(lv_event_t*) {
   s_timer = nullptr;
   s_radar = nullptr;
   detail_panel::forget();
+#ifdef PLANE_RADAR_CARDPUTER
+  // The panel lives on the other display: delete it with the radar.
+  if (s_panel_root != nullptr) {
+    lv_obj_delete(s_panel_root);
+    s_panel_root = nullptr;
+  }
+#endif
   s_screen = nullptr;
 }
 
@@ -1170,6 +1247,15 @@ void open() {
   lv_obj_add_event_cb(range_btn, onRangePress, LV_EVENT_PRESS_LOST, nullptr);
   s_range_pressed = false;
 
+#ifdef PLANE_RADAR_CARDPUTER
+  s_panel_root = lv_obj_create(lvgl_port::internalScreen());
+  lv_obj_remove_style_all(s_panel_root);
+  lv_obj_set_style_bg_color(s_panel_root, lv_color_hex(radar::kColorBackground), 0);
+  lv_obj_set_style_bg_opa(s_panel_root, LV_OPA_COVER, 0);
+  lv_obj_set_size(s_panel_root, lv_pct(100), lv_pct(100));
+  lv_obj_remove_flag(s_panel_root, LV_OBJ_FLAG_SCROLLABLE);
+  detail_panel::create(s_panel_root);
+#else
   detail_panel::create(s_screen);
 
   // Settings button, top-left corner of the radar area (on top of the radar,
@@ -1187,6 +1273,7 @@ void open() {
   lv_label_set_text(icon, LV_SYMBOL_SETTINGS);
   lv_obj_set_style_text_font(icon, &lv_font_montserrat_20, 0);
   lv_obj_center(icon);
+#endif
 
   s_settings_requested = false;
 
@@ -1215,6 +1302,69 @@ bool takeSettingsRequest() {
   const bool requested = s_settings_requested;
   s_settings_requested = false;
   return requested;
+}
+
+void navigate(Nav nav) {
+  if (s_screen == nullptr || s_planes == nullptr) {
+    return;
+  }
+  switch (nav) {
+    case Nav::Clear:
+      if (s_selected_hex[0] != '\0') {
+        clearSelection();
+        refresh();
+      }
+      return;
+    case Nav::ZoomIn:
+    case Nav::ZoomOut:
+      if (nav == Nav::ZoomIn ? radar::rangeZoomIn() : radar::rangeZoomOut()) {
+        char label[12];
+        radar::formatCurrentRing3Label(label, sizeof(label));
+        Serial.printf("Range: %s\n", label);
+        refresh();
+      }
+      return;
+    default:
+      break;
+  }
+
+  static Candidates c;
+  c.n = 0;
+  c.selected = -1;
+  collect(&c);
+  switch (nav) {
+    case Nav::Up:
+    case Nav::Down:
+    case Nav::Left:
+    case Nav::Right: {
+      using radar::select::Dir;
+      const Dir dir = nav == Nav::Up     ? Dir::Up
+                      : nav == Nav::Down ? Dir::Down
+                      : nav == Nav::Left ? Dir::Left
+                                         : Dir::Right;
+      int from_x = radar::kCenterX;
+      int from_y = radar::kCenterY;
+      if (c.selected >= 0) {
+        from_x = c.pts[c.selected].x;
+        from_y = c.pts[c.selected].y;
+      }
+      navigateTo(radar::select::pickInDirection(c.pts, c.n, from_x, from_y, dir,
+                                                c.selected),
+                 c);
+      return;
+    }
+    case Nav::Next:
+      navigateTo(radar::select::nextByDistance(c.dist, c.n, c.selected), c);
+      return;
+    case Nav::Nearest:
+      navigateTo(radar::select::nextByDistance(c.dist, c.n, -1), c);
+      return;
+    case Nav::Emergency:
+      navigateTo(nextEmergency(c), c);
+      return;
+    default:
+      return;
+  }
 }
 
 }  // namespace ui::radar_screen

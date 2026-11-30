@@ -72,6 +72,13 @@ void copyStr(char* dst, size_t dst_size, const char* src) {
 
 void requestView(View v) { s_pending_view = v; }
 
+/** Keyboard (Cardputer): put the focus on `obj` (no-op without a group). */
+void focus(lv_obj_t* obj) {
+  if (obj != nullptr && lv_obj_get_group(obj) != nullptr) {
+    lv_group_focus_obj(obj);
+  }
+}
+
 lv_obj_t* makeButton(lv_obj_t* parent, const char* text, lv_event_cb_t cb,
                      void* user_data = nullptr) {
   lv_obj_t* btn = lv_button_create(parent);
@@ -260,6 +267,9 @@ void fillListScanning() {
 void addNetworkRow(size_t i) {
   const wifi::Network& net = s_networks[i];
   lv_obj_t* row = lv_button_create(s_list);
+  if (i == 0) {
+    focus(row);
+  }
   lv_obj_set_size(row, lv_pct(100), kRowH);
   lv_obj_set_style_bg_color(row, lv_color_hex(0x1C2630), 0);
   lv_obj_set_style_radius(row, 6, 0);
@@ -309,6 +319,9 @@ void fillListResults(bool scan_failed) {
   }
 
   lv_obj_t* other = lv_button_create(s_list);
+  if (s_network_count == 0) {
+    focus(other);
+  }
   lv_obj_set_size(other, lv_pct(100), kRowH);
   lv_obj_set_style_bg_color(other, lv_color_hex(0x1C2630), 0);
   lv_obj_set_style_radius(other, 6, 0);
@@ -371,6 +384,17 @@ void buildEntry(bool is_name) {
     s_eye_label = lv_obj_get_child(eye, 0);
   }
 
+#ifdef PLANE_RADAR_CARDPUTER
+  // Typed on the Cardputer keyboard; Enter joins.
+  lv_obj_add_event_cb(s_field, onJoin, LV_EVENT_READY, nullptr);
+  lv_obj_t* hint = lv_label_create(s_screen);
+  lv_label_set_text(hint, is_name ? "Type the network name, then Enter.\n` (Esc) goes back."
+                                  : "Type the password, then Enter to join.\n"
+                                    "` (Esc) goes back, Fn + ` types a `.");
+  lv_obj_set_style_text_color(hint, lv_palette_lighten(LV_PALETTE_GREY, 1), 0);
+  lv_obj_set_pos(hint, kPad + 4, field_y + kFieldH + 3 * kPad);
+  focus(s_field);
+#else
   const int32_t kb_y = field_y + kFieldH + kPad;
   s_keyboard = lv_keyboard_create(s_screen);
   lv_obj_set_size(s_keyboard, kScreenW, kScreenH - kb_y);
@@ -380,6 +404,7 @@ void buildEntry(bool is_name) {
   lv_keyboard_set_textarea(s_keyboard, s_field);
   lv_keyboard_set_popovers(s_keyboard, true);  // enlarged key while pressed
   lv_obj_add_event_cb(s_keyboard, onJoin, LV_EVENT_READY, nullptr);  // check key
+#endif
 
   updateJoinEnabled();
 }
@@ -537,6 +562,33 @@ void openConnecting(bool cancelable) {
 }
 
 bool isOpen() { return s_open; }
+
+void back() {
+  if (!s_open) {
+    return;
+  }
+  switch (s_view) {
+    case View::Scan:
+      if (s_cancelable) {
+        onBack(nullptr);
+      }
+      break;
+    case View::Name:
+      onToNetworks(nullptr);
+      break;
+    case View::Password:
+      onPasswordBack(nullptr);
+      break;
+    case View::Status:
+      if (wifi::state() != wifi::State::Connected) {
+        onToNetworks(nullptr);
+      }
+      break;
+    case View::None:
+    default:
+      break;
+  }
+}
 
 void update() {
   if (!s_open) {

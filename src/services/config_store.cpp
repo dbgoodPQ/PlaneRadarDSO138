@@ -27,7 +27,11 @@ constexpr int kVersion = 1;
 /** Don't retry mounting a missing card more often than this (it blocks). */
 constexpr unsigned long kMountRetryMs = 10000;
 
-SPIClass s_spi(VSPI);
+#ifdef PLANE_RADAR_CARDPUTER
+SPIClass s_spi(FSPI);  // the Cardputer's microSD slot
+#else
+SPIClass s_spi(VSPI);  // touch is bit-banged, so VSPI is free
+#endif
 SemaphoreHandle_t s_mutex = nullptr;
 bool s_mounted = false;
 unsigned long s_last_mount_try_ms = 0;

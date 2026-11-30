@@ -14,6 +14,44 @@ constexpr unsigned long kWifiReconnectIntervalMs = 15000;
 /** Most networks listed on the Wi-Fi screen (strongest first). */
 constexpr int kWifiMaxListedNetworks = 15;
 
+#ifdef PLANE_RADAR_CARDPUTER
+
+// --- M5Stack Cardputer-ADV + ScreenDriver external screen ---
+// The external screen (XIAO ESP32-C6 + ILI9341 320x240) is driven over a UART
+// link on G13/G15/G4/G6 (UART1) by the RemoteDisplay library; nothing else may
+// use those pins.
+
+// G0 button (active LOW): tap = next range. Settings open with the S key.
+constexpr gpio_num_t kBootPin = GPIO_NUM_0;
+constexpr unsigned long kBootHoldMs = 3000UL;
+constexpr unsigned long kBootTapMinMs = 40UL;
+
+/** External screen: radar, Settings and Wi-Fi (LVGL display 1). */
+constexpr int kDisplayWidth = 320;
+constexpr int kDisplayHeight = 240;
+/** RemoteDisplay rotation (both landscape); "Flip screen 180" uses the second. */
+constexpr int kDisplayRotation = 1;
+constexpr int kDisplayRotationFlipped = 3;
+/** Wait this long for the C6 at boot; it connects later by itself if absent. */
+constexpr uint32_t kExtScreenBeginTimeoutMs = 1500;
+
+/** Cardputer's own screen: plane details (LVGL display 2). */
+constexpr int kInternalWidth = 240;
+constexpr int kInternalHeight = 135;
+
+/** Keyboard: a held arrow key repeats after this delay, at this interval. */
+constexpr unsigned long kKeyRepeatDelayMs = 400UL;
+constexpr unsigned long kKeyRepeatIntervalMs = 120UL;
+
+// --- microSD slot (FSPI) ---
+constexpr int kSdPinSclk = 40;
+constexpr int kSdPinMiso = 39;
+constexpr int kSdPinMosi = 14;
+constexpr int kSdPinCs = 12;
+constexpr uint32_t kSdSpiHz = 20000000;
+
+#else  // CYD
+
 // --- Touch ---
 /** Touch dropouts shorter than this don't count as a release (resistive panel). */
 constexpr unsigned long kTouchDropoutMs = 150UL;
@@ -69,6 +107,8 @@ constexpr uint32_t kSdSpiHz = 20000000;
 constexpr int kLedPinRed = 4;
 constexpr int kLedPinGreen = 16;
 constexpr int kLedPinBlue = 17;
+
+#endif  // PLANE_RADAR_CARDPUTER
 
 // --- Radar center defaults (until a location is saved) ---
 constexpr double kDefaultRadarLat = 52.3676;

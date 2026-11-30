@@ -30,6 +30,7 @@ lv_obj_t* s_panel = nullptr;
 lv_obj_t* s_status = nullptr;    // "Tap a plane" / "Signal lost"
 lv_obj_t* s_legend = nullptr;    // altitude colours (idle panel)
 lv_obj_t* s_summary = nullptr;   // traffic summary (idle panel)
+lv_obj_t* s_idle = nullptr;      // Cardputer: row holding summary + legend
 Summary s_sum = {};
 lv_obj_t* s_details = nullptr;   // everything below, hidden when no selection
 lv_obj_t* s_callsign = nullptr;
@@ -53,6 +54,16 @@ lv_obj_t* makeLabel(lv_obj_t* parent, const lv_font_t* font, uint32_t rgb,
   }
   return label;
 }
+
+#ifdef PLANE_RADAR_CARDPUTER
+/** One line, cut with "..." when too long (the Cardputer panel is short). */
+lv_obj_t* makeLine(lv_obj_t* parent, const lv_font_t* font, uint32_t rgb) {
+  lv_obj_t* label = makeLabel(parent, font, rgb, false);
+  lv_obj_set_width(label, lv_pct(100));
+  lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
+  return label;
+}
+#endif
 
 lv_obj_t* makeColumn(lv_obj_t* parent) {
   lv_obj_t* col = lv_obj_create(parent);
@@ -111,7 +122,7 @@ int legendRowHeight() { return lv_font_get_line_height(radar::fontSmall()) + 3; 
 void onLegendDraw(lv_event_t* e) {
   lv_layer_t* layer = lv_event_get_layer(e);
   lv_area_t c;
-  lv_obj_get_coords(static_cast<lv_obj_t*>(lv_event_get_target(e)), &c);
+  lv_obj_get_content_coords(static_cast<lv_obj_t*>(lv_event_get_target(e)), &c);
   const lv_font_t* font = radar::fontSmall();
   const int row_h = legendRowHeight();
   int y = c.y1 + kLegendTopPad;
@@ -154,6 +165,15 @@ void onSummaryDraw(lv_event_t* e) {
     y += row_h;
   };
 
+#ifdef PLANE_RADAR_CARDPUTER
+  // Key hints at the bottom of the column.
+  radar::draw::text(layer, "; . , /  select", font, radar::kColorPanelDim, c.x1,
+                    c.y2 - 2 * row_h + 1, radar::draw::HAlign::Left,
+                    radar::draw::VAlign::Top);
+  radar::draw::text(layer, "S settings  = - zoom", font, radar::kColorPanelDim,
+                    c.x1, c.y2 - row_h + 1, radar::draw::HAlign::Left,
+                    radar::draw::VAlign::Top);
+#endif
   if (s_sum.in_range == 0 && s_sum.beyond == 0) {
     line("No aircraft", radar::kColorPanelDim);
     return;
@@ -183,6 +203,9 @@ void onSummaryDraw(lv_event_t* e) {
  * shown, so rows are not toggled (and redrawn) when nothing changed.
  */
 void fitRows() {
+#ifdef PLANE_RADAR_CARDPUTER
+  return;  // fixed layout: names are cut to one line, every row fits
+#endif
   lv_obj_update_layout(s_panel);
   lv_area_t panel;
   lv_obj_get_content_coords(s_panel, &panel);
@@ -250,15 +273,127 @@ void showRoute(const services::adsb::Aircraft& plane) {
   setOptional(s_to, to);
 }
 
-}  // namespace
-
-void create(lv_obj_t* screen) {
+#ifdef PLANE_RADAR_CARDPUTER
+/**
+ * 240x135 layout (the Cardputer's own screen):
+ *   CALLSIGN TYPE
+ *   status (emergency / signal lost) or aircraft name
+ *   airline
+ *   From ...
+ *   To ...
+ *   ----------------------------
+ *   ALT       DST      SPD     V/S
+ *   value     value    value   value
+ * Idle: summary + key hints (left), altitude legend (right).
+ */
+void createCardputer(lv_obj_t* screen) {
   s_panel = lv_obj_create(screen);
   lv_obj_remove_style_all(s_panel);
   lv_obj_remove_flag(s_panel, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_remove_flag(s_panel, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_set_size(s_panel, lv_pct(100), lv_pct(100));
+  lv_obj_set_style_pad_hor(s_panel, kPadX, 0);
+  lv_obj_set_style_pad_ver(s_panel, 3, 0);
+  lv_obj_set_flex_flow(s_panel, LV_FLEX_FLOW_COLUMN);
+  lv_obj_set_style_pad_row(s_panel, 0, 0);
+
+  // --- Idle: summary | legend ---
+  s_idle = lv_obj_create(s_panel);
+  lv_obj_remove_style_all(s_idle);
+  lv_obj_remove_flag(s_idle, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_remove_flag(s_idle, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_set_size(s_idle, lv_pct(100), lv_pct(100));
+  lv_obj_set_flex_flow(s_idle, LV_FLEX_FLOW_ROW);
+  lv_obj_set_style_pad_column(s_idle, 6, 0);
+
+  s_summary = lv_obj_create(s_idle);
+  lv_obj_remove_style_all(s_summary);
+  lv_obj_remove_flag(s_summary, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_remove_flag(s_summary, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_set_height(s_summary, lv_pct(100));
+  lv_obj_set_flex_grow(s_summary, 1);
+  lv_obj_add_event_cb(s_summary, onSummaryDraw, LV_EVENT_DRAW_MAIN, nullptr);
+
+  s_legend = lv_obj_create(s_idle);
+  lv_obj_remove_style_all(s_legend);
+  lv_obj_remove_flag(s_legend, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_remove_flag(s_legend, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_set_size(s_legend, 96, lv_pct(100));
+  lv_obj_set_style_border_side(s_legend, LV_BORDER_SIDE_LEFT, 0);
+  lv_obj_set_style_border_width(s_legend, 1, 0);
+  lv_obj_set_style_border_color(s_legend, lv_color_hex(radar::kColorGrid), 0);
+  lv_obj_set_style_border_opa(s_legend, LV_OPA_COVER, 0);
+  lv_obj_set_style_pad_left(s_legend, 6, 0);
+  lv_obj_add_event_cb(s_legend, onLegendDraw, LV_EVENT_DRAW_MAIN, nullptr);
+
+  // --- Selected plane ---
+  s_details = makeColumn(s_panel);
+  lv_obj_set_style_pad_row(s_details, 0, 0);
+
+  lv_obj_t* head = lv_obj_create(s_details);
+  lv_obj_remove_style_all(head);
+  lv_obj_remove_flag(head, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_set_size(head, lv_pct(100), LV_SIZE_CONTENT);
+  lv_obj_set_flex_flow(head, LV_FLEX_FLOW_ROW);
+  lv_obj_set_flex_align(head, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_END,
+                        LV_FLEX_ALIGN_END);
+  lv_obj_set_style_pad_column(head, 8, 0);
+  s_callsign = makeLabel(head, radar::fontLarge(), radar::kColorLabel, false);
+  s_type = makeLabel(head, radar::fontCardinal(), radar::kColorTagType, false);
+
+  s_status = makeLine(s_details, radar::fontSmall(), radar::kColorPanelWarning);
+  lv_obj_set_style_pad_hor(s_status, 2, 0);
+  lv_obj_set_style_radius(s_status, 3, 0);
+  s_desc = makeLine(s_details, radar::fontSmall(), radar::kColorPanelDim);
+  s_airline = makeLine(s_details, radar::fontSmall(), radar::kColorPanelText);
+  s_from = makeLine(s_details, radar::fontSmall(), radar::kColorRunwayLabel);
+  s_to = makeLine(s_details, radar::fontSmall(), radar::kColorRunwayLabel);
+
+  lv_obj_t* sep = lv_obj_create(s_details);
+  lv_obj_remove_style_all(sep);
+  lv_obj_set_size(sep, lv_pct(100), 1);
+  lv_obj_set_style_bg_color(sep, lv_color_hex(radar::kColorGrid), 0);
+  lv_obj_set_style_bg_opa(sep, LV_OPA_COVER, 0);
+  lv_obj_set_style_margin_ver(sep, 3, 0);
+
+  lv_obj_t* values = lv_obj_create(s_details);
+  lv_obj_remove_style_all(values);
+  lv_obj_remove_flag(values, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_set_size(values, lv_pct(100), LV_SIZE_CONTENT);
+  lv_obj_set_flex_flow(values, LV_FLEX_FLOW_ROW);
+  for (int r = 0; r < kRowCount; ++r) {
+    lv_obj_t* cell = makeColumn(values);
+    lv_obj_set_width(cell, LV_SIZE_CONTENT);
+    lv_obj_set_flex_grow(cell, 1);
+    lv_obj_set_style_pad_row(cell, 0, 0);
+    lv_obj_t* name = makeLabel(cell, radar::fontSmall(), radar::kColorPanelDim, false);
+    lv_label_set_text_static(name, kRowNames[r]);
+    s_values[r] = makeLabel(cell, radar::fontSmall(), radar::kColorPanelText, false);
+    s_rows[r] = cell;
+  }
+
+  s_sum = Summary{};
+  showIdle(s_sum);
+}
+#endif
+
+}  // namespace
+
+void create(lv_obj_t* screen) {
+#ifdef PLANE_RADAR_CARDPUTER
+  createCardputer(screen);
+  return;
+#endif
+  s_panel = lv_obj_create(screen);
+  lv_obj_remove_style_all(s_panel);
+  lv_obj_remove_flag(s_panel, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_remove_flag(s_panel, LV_OBJ_FLAG_CLICKABLE);
+#ifdef PLANE_RADAR_CARDPUTER
+  lv_obj_set_size(s_panel, lv_pct(100), lv_pct(100));  // the Cardputer screen
+#else
   lv_obj_set_pos(s_panel, radar::kPanelX, 0);
   lv_obj_set_size(s_panel, radar::kPanelWidth, radar::kAreaHeight);
+#endif
   lv_obj_set_style_border_side(s_panel, LV_BORDER_SIDE_LEFT, 0);
   lv_obj_set_style_border_width(s_panel, 1, 0);
   lv_obj_set_style_border_color(s_panel, lv_color_hex(radar::kColorGrid), 0);
@@ -327,6 +462,7 @@ void forget() {
   s_status = nullptr;
   s_legend = nullptr;
   s_summary = nullptr;
+  s_idle = nullptr;
   s_details = nullptr;
   s_callsign = nullptr;
   s_type = nullptr;
@@ -353,6 +489,9 @@ void showIdle(const Summary& summary) {
   setHidden(s_status, true);
   setHidden(s_summary, false);
   setHidden(s_legend, false);
+  if (s_idle != nullptr) {
+    setHidden(s_idle, false);
+  }
   setHidden(s_details, true);
 }
 
@@ -363,10 +502,15 @@ void show(const services::adsb::Aircraft& plane, float dist_km, bool lost) {
   // Status line: emergency banner (red box) and/or "Signal lost".
   const bool emergency = plane.emergency != services::adsb::Emergency::None;
   char status[40] = "";
+#ifdef PLANE_RADAR_CARDPUTER
+  constexpr const char* kLostSuffix = " \xC2\xB7 Signal lost";  // one line
+#else
+  constexpr const char* kLostSuffix = "\nSignal lost";
+#endif
   if (emergency) {
     snprintf(status, sizeof(status), "%s %s%s",
              services::adsb::emergencyLong(plane.emergency), plane.squawk,
-             lost ? "\nSignal lost" : "");
+             lost ? kLostSuffix : "");
   } else if (lost) {
     snprintf(status, sizeof(status), "Signal lost");
   }
@@ -379,11 +523,19 @@ void show(const services::adsb::Aircraft& plane, float dist_km, bool lost) {
   setHidden(s_status, status[0] == 0);
   setHidden(s_summary, true);
   setHidden(s_legend, true);
+  if (s_idle != nullptr) {
+    setHidden(s_idle, true);
+  }
   setHidden(s_details, false);
 
   setText(s_callsign, plane.callsign[0] != '\0' ? plane.callsign : plane.hex);
   setOptional(s_type, plane.type);
+#ifdef PLANE_RADAR_CARDPUTER
+  // The status line takes the aircraft name's place (the panel is short).
+  setOptional(s_desc, status[0] != 0 ? "" : plane.desc);
+#else
   setOptional(s_desc, plane.desc);
+#endif
   showRoute(plane);
 
   char buf[24];
